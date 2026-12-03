@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Calibur Team 3 · DarkSTD Infantry Firmware
 
 Firmware for the Team 3 RoboMaster Infantry (Standard) robot, built for the NUS Calibur Robotics **DarkNUS junior programme**. It runs on the DJI Development Board Type C (STM32F407IGH6) under FreeRTOS and drives an omni-wheel chassis (45° X), a two-axis GM6020 gimbal, a 17 mm friction-wheel launcher, the DR16/DT7 remote, the RoboMaster referee system and an optional mini-PC link.
@@ -721,3 +722,6 @@ First full tuning bench, with bench GUI v3 (`tools/bench3`). The board ran `fix/
 **Team 3:** Mark, Bjorn, Jun Jie, Jia He, Azka and Shuhe.
 
 The firmware builds on the DarkSTD base code from the NUS Calibur Robotics DarkNUS junior programme. Original file headers credit wx, cwx, gskang and cw. Thanks to Tanush for guidance on the base code.
+=======
+# PompadourMiniTank
+>>>>>>> b9d83b47bbd28478dd13c13fd3166aa1c569f2fe
