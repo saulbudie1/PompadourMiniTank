@@ -212,7 +212,7 @@
  * CHASSIS_BENCH_RPM (rotor-equivalent; 600 ~= 31 output rpm), caps wheel
  * current at CHASSIS_BENCH_MAX_CURRENT, and turns on g_chassis_raw_cmd[] in
  * movement_control_task.c (bench step 4). Never leave it on for driving. */
-#define CHASSIS_BENCH_LIMITS
+//#define CHASSIS_BENCH_LIMITS
 #define CHASSIS_BENCH_RPM			600
 #define CHASSIS_BENCH_MAX_CURRENT	1500
 
@@ -299,11 +299,14 @@
  * yaw_pid_data.kp / .ki / .kd (debugger, bench GUI Tune) stays until reboot.
  * (Except with LVL_TUNING, which sets them from the robot level every cycle.)
  *
- * Gains restored from STM32/darkstd. The new controller retains its
- * derivative filter and rotation acceleration limit. */
-#define CHASSIS_YAW_KP 			0.7
-#define CHASSIS_YAW_KI			0.05
-#define CHASSIS_YAW_KD 			3
+ * Verified on this in-line mecanum robot on 3 Dec 2026 via live tuning:
+ * positive KP turned the chassis away from the gimbal; negative KP follows
+ * correctly. KP -0.175, KI/KD 0 followed small left/right turns and stopped
+ * when aligned, with CHASSIS_BENCH_LIMITS enabled. Retest if limits change.
+ * Direction correction is local to follow; keep wheel/spinspin signs. */
+#define CHASSIS_YAW_KP 			-0.175f
+#define CHASSIS_YAW_KI			0
+#define CHASSIS_YAW_KD 			0
 /* Low-pass time constant (s) on the chassis-follow D term. The error is the
  * yaw encoder angle, so the raw derivative is mostly encoder noise:
  * one 8192-count step (0.77 mrad) in a 5 ms cycle reads as 0.15 rad/s.
