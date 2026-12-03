@@ -1,0 +1,72 @@
+name: build
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      # Cached after the first run. gcc and make for the host tests come with
+      # the ubuntu runner image.
+      - name: Install Arm GNU Toolchain
+        uses: carlosperate/arm-none-eabi-gcc-action@v1
+        timeout-minutes: 10
+        with:
+          release: '13.3.Rel1'   # same compiler as STM32CubeIDE (13.3.1)
+
+      - name: Toolchain versions
+        run: |
+          arm-none-eabi-gcc --version
+          gcc --version
+          make --version
+
+      - name: Firmware cross-build (default - DM3519 C620-clone, 45 degree mecanum hand A)
+        run: tools/ci_build.sh
+
+      # Every shared struct must have one layout in every object file (a leaked
+      # #pragma pack gave spin_cmd_t two). Default build only: the other
+      # configs add no shared types, and each build overwrites build/ci.
+      - name: Python for the struct layout check
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Struct layout check (default build)
+        run: |
+          pip install pyelftools==0.33
+          python3 tools/check_struct_layout.py darkstd/build/ci
+
+      # Bench GUI v3 (tools/bench3): verdict maths, rules, History, the demo board. No hardware, no window
+      # (tkinter is imported, never shown).
+      - name: Bench GUI v3 unit tests
+        run: python -m unittest discover -s tools/bench3/tests -v
+
+      # Also builds the PITCH_ENC_LIMITS pitch clamp (off in the robot config)
+      # so that path keeps compiling.
+      - name: Firmware cross-build (M3508 chassis, C620 path, pitch encoder limits)
+        run: tools/ci_build.sh
+        env:
+          EXTRA_DEFS: -DCHASSIS_MOTOR_TYPE=TYPE_M3508 -DPITCH_ENC_LIMITS
+
+      - name: Firmware cross-build (DM3519 vendor-note 1-to-4, bench options)
+        run: tools/ci_build.sh
+        env:
+          EXTRA_DEFS: -DDM3519_PROTOCOL=DM3519_PROTO_1TO4 -DCAN_UNCLAIMED_SNIFF -DCHASSIS_BENCH_LIMITS
+
+      - name: Firmware cross-build (45 degree mecanum hand A)
+        run: tools/ci_build.sh
+        env:
+          EXTRA_DEFS: -DWHEELS_MECANUM_45
+
+      - name: Firmware cross-build (45 degree mecanum hand B)
+        run: tools/ci_build.sh
+        env:
+          EXTRA_DEFS: -DWHEELS_MECANUM_45 -DMECANUM_45_HAND=MECANUM_45_HAND_B
+
+      - name: Host tests
+        run: make -C tests test

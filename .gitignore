@@ -1,0 +1,62 @@
+# ===== Build output =====
+Debug/
+Release/
+build/
+*.o
+*.d
+*.elf
+*.bin
+*.hex
+*.map
+*.list
+*.su
+*.cyclo
+*.obj
+*.axf
+*.lst
+*.dep
+*.crf
+*.__i
+*.iex
+
+# ===== IDE / per-machine settings =====
+.metadata/
+**/.metadata/
+.settings/
+**/.settings/
+RemoteSystemsTempFiles/
+*.launch
+.vscode/
+
+# ===== Keil leftovers =====
+*.uvopt
+*.uvoptx
+*uvgui*
+*.lnp
+*.sct
+*.htm
+*.hsc
+*.dbgconf
+*.scvd
+
+# ===== Debugger logs =====
+*JLinkLog.txt
+*.ini
+
+# ===== Temp / backup =====
+*.bak
+*.tmp
+*.TMP
+~*
+
+# ===== Python =====
+__pycache__/
+
+# ===== Club-specific =====
+micro_ros_stm32cubemx_utils
+
+# ===== Our tooling logs =====
+loop/
+
+# ===== Host tests =====
+tests/build/
