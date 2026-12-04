@@ -12,7 +12,7 @@ Team members: Thai Thanh, Zhong Chen, Ken, Nate, Soham, Jarell.
 
 ## Credits
 
-This is Team 3's code. Thank you to Calibur Robotics seniors and everyone on Team 3 and, and especially to **Mark and Tanush** for the updated code.
+This is an adaptation of Team 3's code. Thank you to Calibur Robotics seniors and everyone on Team 3 and, and especially to **Mark and Tanush** for the updated code.
 
 - Code adaptation, migration and completion: [Zhong Chen](https://github.com/Potatodef)
 - PID tunings and additional behaviors: [Thai Thanh](https://github.com/saulbudie1)
