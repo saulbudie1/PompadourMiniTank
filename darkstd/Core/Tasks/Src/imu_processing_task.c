@@ -7,6 +7,7 @@
 #include "board_lib.h"
 #include "imu_processing_task.h"
 #include "master_task.h"
+#include <math.h>
 
 void imu_proc_task_notif();
 void imu_processing_task(void *argument);
@@ -38,6 +39,27 @@ static gyro_data_t gyro_proc_data;
 static mag_data_t mag_proc_data;
 static uint32_t last_proc_times[2];
 static uint8_t update_flag = 0;
+
+#ifdef IMU_GYRO_CORRECTION
+/* ---------------------------------------------------------------------------
+ * Gyro correction (see IMU GYRO CORRECTION in the robot config):
+ *  - learns the gyro bias while the robot is still and subtracts it, so the
+ *    heading does not drift;
+ *  - lowers the accelerometer's pull on the attitude while the robot drives,
+ *    and ignores it during hard acceleration/braking or fast turns, so those
+ *    do not tilt the pitch estimate.
+ * ------------------------------------------------------------------------- */
+gyro_corr_t gyro_corr;
+static float gyro_uncorr[3];				// latest gyro reading before bias removal, rad/s
+static volatile uint8_t ref_robot_still;	// from the gimbal task: nothing on the robot is moving
+static volatile float ref_yaw_enc;			// yaw motor encoder angle, rad
+static float lp_rate[3];					// smoothed bias-corrected rate, for the stillness test
+static float win_time;						// length of the current still window, s
+static float win_gyro[3];					// gyro integrated over the window, rad
+static float win_enc0;						// yaw encoder angle at the start of the window, rad
+static float corr_uptime;					// time since the filter started, s
+static float gyro_corr_update(float ax, float ay, float az, float dt);
+#endif
 
 void imu_proc_task_notif() {
 	//resets the flags
@@ -79,6 +101,16 @@ void gyro_data_ready(gyro_data_t gyro_data) {
 	gyro_proc_data.gx = gyro_data.gx;
 	gyro_proc_data.gy = gyro_data.gy;
 	gyro_proc_data.gz = gyro_data.gz;
+#endif
+
+#ifdef IMU_GYRO_CORRECTION
+	// keep the uncorrected reading for the bias estimate, then remove the bias
+	gyro_uncorr[0] = gyro_proc_data.gx;
+	gyro_uncorr[1] = gyro_proc_data.gy;
+	gyro_uncorr[2] = gyro_proc_data.gz;
+	gyro_proc_data.gx -= gyro_corr.bias[0];
+	gyro_proc_data.gy -= gyro_corr.bias[1];
+	gyro_proc_data.gz -= gyro_corr.bias[2];
 #endif
 
 	// raw gyro, rad/s
@@ -433,6 +465,19 @@ void imu_ahrs_update(void) {
 	halfT = ((float) (last_proc_times[0] - last_proc_times[1]) / 2000000.0f);
 	last_proc_times[1] = last_proc_times[0];
 
+#ifdef IMU_GYRO_CORRECTION
+	/* After a debugger pause (or any stall) this gap is seconds long, and
+	 * integrating one gyro reading over it throws the attitude off by
+	 * several degrees. Use a normal 1 ms step for that one update instead. */
+	if (halfT > 0.01f) {
+		halfT = 0.0005f;
+	}
+	// learn the gyro bias and decide how far to trust the accelerometer
+	float acc_weight = gyro_corr_update(ax, ay, az, 2.0f * halfT);
+#else
+	float acc_weight = 1.0f;
+#endif
+
 	/* Fast inverse square-root */
 	norm = inv_sqrt(ax * ax + ay * ay + az * az);
 	ax = ax * norm;
@@ -478,9 +523,9 @@ void imu_ahrs_update(void) {
 		eyInt = eyInt + ey * AHRSKi * halfT;
 		ezInt = ezInt + ez * AHRSKi * halfT;
 
-		gx = gx + AHRSKp * ex + exInt;
-		gy = gy + AHRSKp * ey + eyInt;
-		gz = gz + AHRSKp * ez + ezInt;
+		gx = gx + AHRSKp * acc_weight * ex + exInt;
+		gy = gy + AHRSKp * acc_weight * ey + eyInt;
+		gz = gz + AHRSKp * acc_weight * ez + ezInt;
 	}
 
 	tempq0 = q0 + (-q1 * gx - q2 * gy - q3 * gz) * halfT;
@@ -530,3 +575,96 @@ void imu_attitude_update(void) {
 //
 //	}
 }
+
+#ifdef IMU_GYRO_CORRECTION
+static float corr_wrap_pi(float a) {
+	while (a > PI) {
+		a -= 2.0f * PI;
+	}
+	while (a < -PI) {
+		a += 2.0f * PI;
+	}
+	return a;
+}
+
+void imu_set_motion_ref(uint8_t robot_still, float yaw_enc_ang) {
+	ref_robot_still = robot_still;
+	ref_yaw_enc = yaw_enc_ang;
+}
+
+/* Learn the gyro bias while the robot is still, and return how far to trust
+ * the accelerometer this update (multiplies AHRSKp).
+ * ax, ay, az: accelerometer, m/s^2 (before normalising). dt: time step, s. */
+static float gyro_corr_update(float ax, float ay, float az, float dt) {
+	if (dt <= 0.0f || dt > 0.05f) {
+		return 1.0f;	// first update or a stall: no usable time step
+	}
+	corr_uptime += dt;
+
+	// bias-corrected turn rate, smoothed so sensor noise does not break the stillness test
+	float k_lp = dt / (IMU_STILL_LPF_S + dt);
+	float rate_sq = 0.0f;
+	for (uint8_t i = 0; i < 3; i++) {
+		lp_rate[i] += k_lp * ((gyro_uncorr[i] - gyro_corr.bias[i]) - lp_rate[i]);
+		rate_sq += lp_rate[i] * lp_rate[i];
+	}
+	float rate = sqrtf(rate_sq);
+	float acc_dev = fabsf(sqrtf(ax * ax + ay * ay + az * az) - IMU_GRAVITY) / IMU_GRAVITY;
+
+	float still_rate = gyro_corr.calibrated ? IMU_STILL_RATE : IMU_STILL_RATE_UNCAL;
+	uint8_t still = ref_robot_still && (rate < still_rate) && (acc_dev < IMU_STILL_ACC_TOL);
+	gyro_corr.still = still;
+
+	if (!still) {
+		win_time = 0.0f;	// anything moved: start a fresh window next time
+	} else {
+		if (win_time == 0.0f) {
+			win_enc0 = ref_yaw_enc;
+			win_gyro[0] = win_gyro[1] = win_gyro[2] = 0.0f;
+		}
+		win_time += dt;
+		for (uint8_t i = 0; i < 3; i++) {
+			win_gyro[i] += gyro_uncorr[i] * dt;
+		}
+		if (win_time >= IMU_BIAS_WINDOW_S) {
+			/* True rates over the window. Roll and pitch: the gimbal is not
+			 * moving, so 0. Yaw: the yaw loop may be turning the gimbal slowly
+			 * to follow drift, so take the true rate from the yaw encoder
+			 * (valid because the chassis is still). */
+			float true_rate[3] = {0.0f, 0.0f, 0.0f};
+			true_rate[2] = IMU_YAW_ENC_DIR * corr_wrap_pi(ref_yaw_enc - win_enc0) / win_time;
+
+			// first window sets the bias; later ones blend in slowly (warm-up drift)
+			float k = gyro_corr.calibrated ? (win_time / IMU_BIAS_TAU_S) : 1.0f;
+			if (k > 1.0f) {
+				k = 1.0f;
+			}
+			for (uint8_t i = 0; i < 3; i++) {
+				float sample = win_gyro[i] / win_time - true_rate[i];
+				gyro_corr.bias[i] += k * (sample - gyro_corr.bias[i]);
+			}
+			gyro_corr.calibrated = 1;
+			gyro_corr.windows++;
+			win_time = 0.0f;
+		}
+	}
+
+	/* Accelerometer trust. It only measures "down" when nothing is
+	 * accelerating, so: full when still, a little while driving, none during
+	 * hard acceleration/braking or fast turns. Boosted at start-up so the
+	 * attitude settles quickly from wherever the gimbal is resting. */
+	float w;
+	if (acc_dev > IMU_ACC_REJECT_TOL || rate > IMU_ACC_REJECT_RATE) {
+		w = 0.0f;
+	} else if (!ref_robot_still) {
+		w = IMU_ACC_MOVING_WEIGHT;
+	} else {
+		w = 1.0f;
+	}
+	if (corr_uptime < IMU_STARTUP_S && w > 0.0f) {
+		w = IMU_STARTUP_ACC_WEIGHT;
+	}
+	gyro_corr.accel_weight = w;
+	return w;
+}
+#endif

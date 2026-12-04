@@ -42,7 +42,11 @@
  * The live spin cap is the variable g_spin_rate_max (movement_control_task.c).
  * SPIN_RATE_MAX is only its boot value. */
 #ifndef SPIN_RATE_MAX
-#define SPIN_RATE_MAX			0.20f	// initial value of g_spin_rate_max; the live cap is the variable. Set by: power test
+#ifdef USE_HAL_DRIVER
+#define SPIN_RATE_MAX			0.50f	// robot build: initial value of g_spin_rate_max; the live cap is the variable. Raised from 0.20 on the robot, 4 Dec 2026 (about 2.7 rad/s at 3/4 dial). Power draw at this rate not measured yet
+#else
+#define SPIN_RATE_MAX			0.20f	// host tests (no USE_HAL_DRIVER): the value their expected numbers were written for
+#endif
 #endif
 #ifndef SPIN_RATE_HARD_MAX
 #define SPIN_RATE_HARD_MAX		2.2f	// highest cap g_spin_rate_max may set: ~1/OMNI_K (0.451); above it a wheel saturates on spin alone
@@ -86,7 +90,13 @@
 #define SPIN_KB_PATROL			0.3f	// Ctrl patrol rate as a fraction of the live cap (g_spin_rate_max)
 #endif
 //#define SPIN_PRIORITY_DESAT			// scale translation, not spin, when a wheel saturates
-//#define SPIN_DIAL_ANY_SWITCH			// dial spin in every left-switch position
+/* Dial spin in every left-switch position, so the robot can fire while it
+ * spins (turned on 4 Dec 2026). On for the robot build only: USE_HAL_DRIVER
+ * comes from the CubeIDE project, so the host tests in tests/ still build the
+ * STANDBY-only default and switch this on with -D where they test it. */
+#if defined(USE_HAL_DRIVER) && !defined(SPIN_DIAL_ANY_SWITCH)
+#define SPIN_DIAL_ANY_SWITCH
+#endif
 //#define SPIN_VARIABLE_ENABLE			// random spin rate between SPIN_VAR_MIN and SPIN_VAR_MAX
 #ifndef SPIN_VAR_MIN
 #define SPIN_VAR_MIN			0.6f	// lowest rate multiplier in variable mode

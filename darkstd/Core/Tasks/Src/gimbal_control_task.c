@@ -18,6 +18,7 @@
 #include "spin_logic.h"
 #include "pitch_logic.h"
 #include "gimbal_logic.h"
+#include "movement_control_task.h"
 
 /* Two-term pitch gravity feedforward (PITCH_GRAVITY_FF_COS/_SIN). A config
  * with the old single-term PITCH_GRAVITY_FF gets it as the cos term. */
@@ -121,6 +122,9 @@ void gimbal_angle_control(motor_data_t *pitch_motor, motor_data_t *yaw_motor);
 static void gimbal_pid_reset(pid_data_t *pid);
 static void yaw_chassis_rate_ff(motor_data_t *yaw_motor, float omega_g);
 static void yaw_ff_reset(void);
+#ifdef IMU_GYRO_CORRECTION
+static uint8_t gimbal_robot_still(void);
+#endif
 
 /* Private user code ---------------------------------------------------------*/
 
@@ -241,6 +245,10 @@ void gimbal_control_task(void *argument) {
 #endif
 		}
 
+#ifdef IMU_GYRO_CORRECTION
+		// tell the IMU filter whether the robot is still, and the yaw encoder angle
+		imu_set_motion_ref(gimbal_robot_still(), yaw_motor.angle_data.adj_ang);
+#endif
 		prev_yaw = imu_heading.yaw;
 		status_led(2, off_led);
 
@@ -669,3 +677,30 @@ void gimbal_angle_control(motor_data_t *pitch_motor, motor_data_t *yaw_motor) {
 	pitch_motor->output = pitch_motor->rpm_pid.output;
 	yaw_motor->output = yaw_motor->rpm_pid.output;
 }
+
+#ifdef IMU_GYRO_CORRECTION
+/* 1 when nothing on the robot is moving or being told to move: the IMU filter
+ * only learns the gyro bias then (imu_processing_task.c). */
+static uint8_t gimbal_robot_still(void) {
+	for (uint8_t i = 0; i < 4; i++) {
+		if (chassis_wheel[i].raw_data.rpm > IMU_STILL_WHEEL_RPM
+				|| chassis_wheel[i].raw_data.rpm < -IMU_STILL_WHEEL_RPM) {
+			return 0;
+		}
+	}
+	if (chassis_ctrl_data.enabled
+			&& (fabsf(chassis_ctrl_data.forward) > 0.01f
+					|| fabsf(chassis_ctrl_data.horizontal) > 0.01f
+					|| fabsf(chassis_ctrl_data.yaw) > 0.01f)) {
+		return 0;
+	}
+	if (yaw_motor.raw_data.rpm != 0 || pitch_motor.raw_data.rpm != 0) {
+		return 0;
+	}
+	if (g_remote_cmd.right_x > IMU_STILL_STICK || g_remote_cmd.right_x < -IMU_STILL_STICK
+			|| g_remote_cmd.right_y > IMU_STILL_STICK || g_remote_cmd.right_y < -IMU_STILL_STICK) {
+		return 0;
+	}
+	return 1;
+}
+#endif

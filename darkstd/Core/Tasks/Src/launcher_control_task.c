@@ -336,12 +336,18 @@ void flywheel_control(motor_data_t *l_flywheel, motor_data_t *r_flywheel) {
 	}
 }
 
+#ifndef FEEDER_JAM_CONFIRM_TIME
+#define FEEDER_JAM_CONFIRM_TIME	0	// configs without a jam hold time: jam on the first stalled cycle
+#endif
+
 #ifndef ANGLE_FEEDER
 
 void launcher_control(motor_data_t *l_flywheel, motor_data_t *r_flywheel,
 		motor_data_t *feeder) {
 
 	static uint32_t jam_start_time = 0;
+	static uint32_t stall_start_time = 0;	// when the feeder first looked stalled
+	static uint8_t stalled = 0;				// 1 while it looks stalled, not yet called a jam
 
 	int16_t feeder_speed = launcher_ctrl_data.firing
 			* FEEDER_SPEED * FEEDER_INVERT
@@ -371,12 +377,23 @@ void launcher_control(motor_data_t *l_flywheel, motor_data_t *r_flywheel,
 
 	case FEEDER_FIRING:
 		//check for feeder jam first, prioritise unjamming
-		if (abs(feeder->raw_data.torque)
-				> (FEEDER_JAM_TORQUE) && (abs(feeder->raw_data.rpm) < FEEDER_JAM_RPM)) {
-			jam_start_time = HAL_GetTick();
-			feeder->rpm_pid.integral = 0;
-			feeder_state = FEEDER_JAM;
-			break;
+		/* A jam is the feeder told to turn but not turning (below
+		 * FEEDER_JAM_RPM) for FEEDER_JAM_CONFIRM_TIME ms. The hold time keeps
+		 * the first few ms from standstill from counting. Overheat is its own
+		 * state, so a feeder stopped for heat never gets here. */
+		if (feeder_speed != 0 && (abs(feeder->raw_data.rpm) < FEEDER_JAM_RPM)) {
+			if (!stalled) {
+				stalled = 1;
+				stall_start_time = HAL_GetTick();
+			} else if ((HAL_GetTick() - stall_start_time) >= FEEDER_JAM_CONFIRM_TIME) {
+				stalled = 0;
+				jam_start_time = HAL_GetTick();
+				feeder->rpm_pid.integral = 0;
+				feeder_state = FEEDER_JAM;
+				break;
+			}
+		} else {
+			stalled = 0;
 		}
 
 		if (launcher_ctrl_data.firing == 0) {
@@ -402,7 +419,10 @@ void launcher_control(motor_data_t *l_flywheel, motor_data_t *r_flywheel,
 	case FEEDER_JAM:
 		//check if either after unjam time
 		//FEEDER_UNJAM_TIME is in ms, like the other two feeder paths
+		/* Backs off at FEEDER_UNJAM_SPD (slow) for FEEDER_UNJAM_TIME, then
+		 * goes back through SPINUP to normal feeding. */
 		if ((HAL_GetTick() - jam_start_time) > FEEDER_UNJAM_TIME) {
+			feeder->rpm_pid.integral = 0;	// drop what built up while reversing
 			feeder_state = FEEDER_SPINUP;
 		}
 		break;
@@ -419,6 +439,9 @@ void launcher_control(motor_data_t *l_flywheel, motor_data_t *r_flywheel,
 
 	default:
 		feeder_state = FEEDER_STANDBY;
+	}
+	if (feeder_state != FEEDER_FIRING) {
+		stalled = 0;	// a stall only counts while firing
 	}
 
 	switch (feeder_state) {

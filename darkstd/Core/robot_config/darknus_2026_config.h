@@ -37,6 +37,44 @@
 #define IMU_PITCH_INVERT	1
 //nothing uses roll.....yet
 #define IMU_ROLL_INVERT		1
+/* IMU GYRO CORRECTION (imu_processing_task.c, still-check in gimbal_control_task.c)
+ * Added 4 Dec 2026: the power-on calibration (G_OFFSET_CALI) stores whole-LSB
+ * offsets, and the leftover fraction plus warm-up left ~0.6 deg/min of yaw
+ * drift, which chassis-follow then followed. This learns the rest.
+ *  - Gyro bias: learned whenever the robot is still and subtracted, on top of
+ *    the power-on offsets. "Still" = no chassis wheel turning or being driven,
+ *    gimbal motors at 0 rpm, right stick centred, and gyro + accelerometer
+ *    agreeing nothing moves. The bias is averaged over IMU_BIAS_WINDOW_S
+ *    windows: the first sets it, later ones blend in with time constant
+ *    IMU_BIAS_TAU_S (follows warm-up). While yaw holds, the gimbal turns slowly
+ *    to follow any drift, so the true yaw rate comes from the yaw encoder;
+ *    IMU_YAW_ENC_DIR is +1 because the encoder angle rises with
+ *    imu_heading.yaw on this robot (measured 21 Nov 2026).
+ *  - Accelerometer trust (multiplies AHRSKp): 1 when still,
+ *    IMU_ACC_MOVING_WEIGHT while driving, 0 when |accel| is more than
+ *    IMU_ACC_REJECT_TOL off 1 g (hard acceleration/braking) or the IMU turns
+ *    faster than IMU_ACC_REJECT_RATE, so driving and braking do not tilt the
+ *    pitch estimate. Boosted to IMU_STARTUP_ACC_WEIGHT for the first
+ *    IMU_STARTUP_S so pitch settles fast after power-on.
+ * Comment out IMU_GYRO_CORRECTION to get the old behaviour back.
+ * Watch gyro_corr in Live Expressions: bias, still, accel_weight, windows. */
+#define IMU_GYRO_CORRECTION
+#define IMU_GRAVITY				9.81f	// m/s^2
+#define IMU_STILL_RATE			0.02f	// rad/s, fastest turn that still counts as still
+#define IMU_STILL_RATE_UNCAL	0.06f	// rad/s, same, before the first window
+#define IMU_STILL_ACC_TOL		0.03f	// fraction of 1 g
+#define IMU_STILL_LPF_S			0.05f	// s, smoothing for the stillness test
+#define IMU_STILL_WHEEL_RPM		10		// chassis wheel rotor rpm that counts as moving
+#define IMU_STILL_STICK			10		// right-stick deflection that counts as aiming
+#define IMU_BIAS_WINDOW_S		1.0f	// s
+#define IMU_BIAS_TAU_S			30.0f	// s
+#define IMU_YAW_ENC_DIR			1
+#define IMU_ACC_MOVING_WEIGHT	0.1f
+#define IMU_ACC_REJECT_TOL		0.08f	// fraction of 1 g
+#define IMU_ACC_REJECT_RATE		1.0f	// rad/s
+#define IMU_STARTUP_S			2.0f	// s
+#define IMU_STARTUP_ACC_WEIGHT	20.0f
+
 /* Referee power-buffer current limiting (currently off).
  * When on, update_power_limiter() scales chassis current down as the referee's
  * buffer_energy drops, to a floor of CHASSIS_MAX_CURRENT * BUFFER_MIN. The
@@ -113,8 +151,8 @@
 #define FEEDER_MOTOR_TYPE	TYPE_M2006
 // FEEDER PID VALUES (speed loop: target feeder RPM -> C610 current)
 #define FEEDER_KP 			5
-#define FEEDER_KI  			0.02
-#define FEEDER_KD  			3
+#define FEEDER_KI  			20
+#define FEEDER_KD  			0
 /* Integral-term limit in output units (C610 current), matching the old
  * STM32/darkstd speed_pid(), which also applies KI before clamping. */
 #define FEEDER_MAX_INT		10000
@@ -125,10 +163,11 @@
 #define FEEDER_ANGLE_INT_MAX  	0
 #define FEEDER_MAX_RPM			100
 
-#define FEEDER_JAM_TORQUE  		9800		//Before feeder deemed to be jammed
-#define FEEDER_JAM_RPM			100			// if feeder is below this rpm, it is jammed
-#define FEEDER_UNJAM_SPD  		-500		//Reverse unjam
-#define FEEDER_UNJAM_TIME		50
+#define FEEDER_JAM_TORQUE  		9800		// only the ANGLE_FEEDER paths use this; the speed feeder goes by rpm and time (below)
+#define FEEDER_JAM_RPM			100			// motor rpm; firing but below this for FEEDER_JAM_CONFIRM_TIME = jammed (firing speed is 5400)
+#define FEEDER_UNJAM_SPD  		-40		// feeder output rpm while backing off a jam (slow reverse; firing is FEEDER_SPEED / FEEDER_SPEED_RATIO = 150)
+#define FEEDER_UNJAM_TIME		250		// ms of backing off, then normal feeding resumes (~1/6 turn at -40 rpm)
+#define FEEDER_JAM_CONFIRM_TIME	100			// ms the feeder must stay stopped while firing before it counts as a jam
 #define FEEDER_MAX_CURRENT		10000
 /* Feeder direction. 6 Nov 2026: the feeder spun the wrong way on the robot,
  * so this is flipped from 1 to -1. It flips the firing speed AND the reverse
